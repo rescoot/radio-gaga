@@ -13,6 +13,9 @@ require (
 	gopkg.in/yaml.v2 v2.4.0
 )
 
+// Temporary pin to klauspost/compress#1313 (arm32 zstd seqdec asm) until merged upstream.
+replace github.com/klauspost/compress => github.com/teal-bauer/compress v1.20.5-0.20261127101720-86841ed8bc34
+
 require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/dgryski/go-rendezvous v0.0.0-20200823014737-9f7001d12a5f // indirect
