@@ -134,9 +134,8 @@ type ScooterMQTTClient struct {
 
 	rideGroupAdapter *ridegroup.Adapter
 
-	consecutivePublishFailures int32       // atomic counter for publish failure tracking
-	tlsConfig                  *tls.Config // reference to active TLS config (for insecure fallback)
-	reconnectMu                sync.Mutex  // serialises client rebuilds so concurrent reconnects can't orphan a client
+	consecutivePublishFailures int32      // atomic counter for publish failure tracking
+	reconnectMu                sync.Mutex // serialises client rebuilds so concurrent reconnects can't orphan a client
 
 	// remote-access readiness means the current MQTT connection has received a
 	// successful SUBACK for the command topic. The generation prevents a stale
@@ -439,7 +438,6 @@ func NewScooterMQTTClient(config *models.Config, configPath string, version stri
 		serviceStartTime: monotonicRef,
 		monotonicRef:     monotonicRef,
 		sessionID:        sessionID,
-		tlsConfig:        activeTLSConfig,
 		commandQueue:     make(chan queuedCommand, commandQueueCapacity),
 	}
 	if clockIsValid {
@@ -652,42 +650,7 @@ func createMQTTClient(config *models.Config, opts *mqtt.ClientOptions, commandTo
 				log.Printf("NTP sync failed: %v", ntpErr)
 			}
 
-			if config.MQTT.RequireVerifiedTLS || librescoot {
-				return nil, fmt.Errorf("verified TLS connection failed; certificate verification is required")
-			}
-
-			// If we get here, both normal connection and NTP sync failed
-			// Create new client with insecure TLS
-			insecureOpts := opts
-
-			var tlsConfig *tls.Config
-			var err error
-
-			// Check if we have an embedded certificate or a file path
-			if config.MQTT.CACertEmbedded != "" {
-				tlsConfig, err = utils.CreateInsecureTLSConfigWithEmbeddedCert(config.MQTT.CACertEmbedded)
-			} else {
-				tlsConfig, err = utils.CreateInsecureTLSConfig(config.MQTT.CACert)
-			}
-
-			if err == nil {
-				insecureOpts.SetTLSConfig(tlsConfig)
-				insecureClient := mqtt.NewClient(insecureOpts)
-				if commandHandler != nil {
-					insecureClient.AddRoute(commandTopic, commandHandler)
-				}
-				if activate != nil {
-					activate(insecureClient)
-				}
-				token := insecureClient.Connect()
-				if err := waitForMQTTConnect(token); err != nil {
-					return nil, fmt.Errorf("all connection attempts failed, last error: %w", err)
-				}
-				log.Printf("Warning: Connected with insecure TLS configuration")
-				return insecureClient, nil
-			} else {
-				return nil, fmt.Errorf("failed to create insecure TLS config: %v", err)
-			}
+			return nil, fmt.Errorf("TLS connection failed; certificate verification is required: %w", err)
 		}
 		return nil, fmt.Errorf("connection failed: %w", err)
 	}
@@ -1359,8 +1322,9 @@ func (s *ScooterMQTTClient) forceReconnect() {
 // We rebuild rather than Disconnect+Connect the same client: with auto-reconnect
 // paho is often mid-flight, so reusing the client races its state machine
 // ("status can only transition to connecting from disconnected") and can wedge.
-// createMQTTClient performs the robust connect (insecure-TLS fallback) and
-// buildMQTTOptions' OnConnect re-subscribes to the command topic.
+// createMQTTClient performs the robust connect (NTP retry on certificate
+// validity errors) and buildMQTTOptions' OnConnect re-subscribes to the
+// command topic.
 func (s *ScooterMQTTClient) rebuildClient(reason string) error {
 	s.reconnectMu.Lock()
 	defer s.reconnectMu.Unlock()

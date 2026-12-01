@@ -28,7 +28,7 @@ func TestVerifiedTLSWaitsForNTPBeforeConnecting(t *testing.T) {
 	}
 }
 
-func TestEnrollmentConfigRefusesInsecureTLSFallback(t *testing.T) {
+func TestStockCertificateErrorNeverUsesInsecureFallback(t *testing.T) {
 	previous := ensureVerifiedClock
 	ensureVerifiedClock = func(*models.NTPConfig, bool) error { return nil }
 	defer func() { ensureVerifiedClock = previous }()
@@ -40,16 +40,19 @@ func TestEnrollmentConfigRefusesInsecureTLSFallback(t *testing.T) {
 	defer server.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(server.Certificate())
-	tlsConfig := &tls.Config{RootCAs: roots, Time: func() time.Time { return server.Certificate().NotAfter.Add(time.Hour) }}
-	opts := mqtt.NewClientOptions().AddBroker("ssl://" + strings.TrimPrefix(server.URL, "https://")).
-		SetTLSConfig(tlsConfig).SetConnectTimeout(time.Second).SetAutoReconnect(false)
-	config := &models.Config{MQTT: models.MQTTConfig{RequireVerifiedTLS: true}, NTP: models.NTPConfig{Enabled: false}}
-	_, err := createMQTTClient(config, opts, "", nil, nil, false)
-	if err == nil || !strings.Contains(err.Error(), "certificate verification is required") {
-		t.Fatalf("wanted verified TLS failure, got %v", err)
-	}
-	if opts.TLSConfig.InsecureSkipVerify {
-		t.Fatal("TLS verification was disabled")
+	for _, strict := range []bool{false, true} {
+		tlsConfig := &tls.Config{RootCAs: roots, Time: func() time.Time { return server.Certificate().NotAfter.Add(time.Hour) }}
+		opts := mqtt.NewClientOptions().AddBroker("ssl://" + strings.TrimPrefix(server.URL, "https://")).
+			SetTLSConfig(tlsConfig).SetConnectTimeout(time.Second).SetAutoReconnect(false)
+		// NTP disabled makes the sync attempt fail without network access.
+		config := &models.Config{MQTT: models.MQTTConfig{RequireVerifiedTLS: strict}, NTP: models.NTPConfig{Enabled: false}}
+		_, err := createMQTTClient(config, opts, "", nil, nil, false)
+		if err == nil || !strings.Contains(err.Error(), "certificate verification is required") {
+			t.Fatalf("strict=%v: wanted verified TLS failure, got %v", strict, err)
+		}
+		if opts.TLSConfig.InsecureSkipVerify {
+			t.Fatalf("strict=%v: TLS verification was disabled", strict)
+		}
 	}
 }
 

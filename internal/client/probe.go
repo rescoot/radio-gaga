@@ -93,10 +93,8 @@ func RunProbe(cfg *models.Config, probeTimeout, stickinessWait time.Duration) er
 		opts.SetTLSConfig(tlsCfg)
 	}
 
-	// Reuse the package-private connect logic so we get the same NTP-sync /
-	// insecure-TLS fallback behavior production has. If the live client
-	// reaches the broker via the insecure fallback, the probe should too —
-	// otherwise we'd reject a config production happily accepts.
+	// Reuse the package-private connect logic so the probe applies the same
+	// clock policy and NTP retry as the live client.
 	osRelease, readErr, hostname, hostErr := readMDBIdentity()
 	flavor, _ := detectMDBFlavor(string(osRelease), readErr, hostname, hostErr)
 	librescoot := useCoordinatorClockPolicy(flavor)

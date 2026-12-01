@@ -3,8 +3,6 @@ package utils
 import (
 	"crypto/sha1"
 	"crypto/sha256"
-	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"hash"
 	"io"
@@ -93,47 +91,6 @@ func SyncTimeNTP(config *models.NTPConfig) error {
 
 	log.Printf("Successfully synchronized system time via NTP")
 	return nil
-}
-
-// CreateInsecureTLSConfig creates a TLS config that skips verification
-func CreateInsecureTLSConfig(caCertPath string) (*tls.Config, error) {
-	tlsConfig := new(tls.Config)
-	tlsConfig.InsecureSkipVerify = true
-
-	// If we have a CA cert, still load it for basic verification
-	if caCertPath != "" {
-		caCert, err := os.ReadFile(caCertPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read CA certificate: %v", err)
-		}
-
-		caCertPool := x509.NewCertPool()
-		if ok := caCertPool.AppendCertsFromPEM(caCert); !ok {
-			return nil, fmt.Errorf("failed to parse CA certificate")
-		}
-
-		tlsConfig.RootCAs = caCertPool
-	}
-
-	return tlsConfig, nil
-}
-
-// CreateInsecureTLSConfigWithEmbeddedCert creates a TLS config that skips verification using an embedded certificate
-func CreateInsecureTLSConfigWithEmbeddedCert(caCertEmbedded string) (*tls.Config, error) {
-	tlsConfig := new(tls.Config)
-	tlsConfig.InsecureSkipVerify = true
-
-	// If we have an embedded CA cert, use it for basic verification
-	if caCertEmbedded != "" {
-		caCertPool := x509.NewCertPool()
-		if ok := caCertPool.AppendCertsFromPEM([]byte(caCertEmbedded)); !ok {
-			return nil, fmt.Errorf("failed to parse embedded CA certificate")
-		}
-
-		tlsConfig.RootCAs = caCertPool
-	}
-
-	return tlsConfig, nil
 }
 
 // CreateHash creates a hash based on the algorithm name

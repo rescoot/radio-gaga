@@ -439,7 +439,7 @@ plaintext brokers and malformed configured CAs are rejected. On Librescoot,
 verified TLS requires fresh external clock-coordinator quality. Local and nRF
 holdover are not external confirmation, and radio-gaga does not set the clock. Config deliveries
 and results carry a `txn_id`. Enrollment configs set `mqtt.require_verified_tls`
-to prevent insecure certificate/time fallback after switching to normal operation.
+so normal operation also waits for a verified clock before connecting.
 
 You can also run the online installer command shown in Account settings, or paste the same token or online installer URL into LSD's Cloud page on Librescoot. If the scooter cannot reach Sunshine yet, use the separate offline claim command in Account settings; the scooter waits for its configuration after you accept the claim.
 
@@ -458,7 +458,7 @@ Requires Go 1.24+. Runtime dependencies: Redis, an MQTT broker (Sunshine).
 
 ## Security
 
-- TLS for MQTT with custom CA certificate support
+- TLS for MQTT with custom CA certificate support. Certificate verification is never skipped: on a certificate validity error radio-gaga attempts an NTP sync, retries once, and otherwise fails the connection and retries later. `mqtt.require_verified_tls` additionally requires a verified clock before connecting.
 - On Librescoot, MQTT with `require_verified_tls` uses radio-gaga's NTP time without changing the system clock. If NTP is explicitly disabled, it uses a synchronized external chrony reference no more than two hours old.
 - Per-vehicle authentication (identifier + token)
 - Environment-based command restrictions (shell disabled in production; redis limited to a fixed whitelist of typed operations)
