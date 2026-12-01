@@ -59,7 +59,7 @@ Deadlines must stay ordered `immediate <= quick <= medium <= slow`. Lower values
 
 ### Telemetry Buffering
 
-When MQTT is unavailable (tunnel, dead spot, broker maintenance), telemetry events are buffered to Redis with disk fallback. On reconnect, buffered events are retransmitted in batches with their original timestamps recalibrated for clock drift. The buffer also flushes to disk before power suspension to avoid data loss.
+When MQTT is unavailable (tunnel, dead spot, broker maintenance), telemetry events are buffered to Redis with disk fallback. On reconnect, buffered events are retransmitted in batches with their original timestamps recalibrated for clock drift. The buffer also flushes to disk before power suspension to avoid data loss. Reconnect attempts back off exponentially to a 5-minute interval, with a random delay of up to 20 seconds before each attempt so scooters do not reconnect in lockstep after a broker outage.
 
 ### Event Detection
 
