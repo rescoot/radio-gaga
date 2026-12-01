@@ -24,8 +24,8 @@ github.com/klauspost/compress v1.20.6-0.20261128103711-74890e2e39fc h1:1ZJl+5Q0f
 github.com/klauspost/compress v1.20.6-0.20261128103711-74890e2e39fc/go.mod h1:LUdAzn7YLVvxLpc7y3V1m40wESHTgc1422pwwBSKYuI=
 github.com/klauspost/cpuid/v2 v2.0.9 h1:lgaqFMSdTdQYdZ04uHyN2d/eKdOMyi2YLSvlQIBFYa4=
 github.com/klauspost/cpuid/v2 v2.0.9/go.mod h1:FInQzS24/EEf25PyTYn52gqo7WaD8xa0213Md/qVLRg=
-github.com/librescoot/redis-ipc v0.15.5-0.20261111175103-0bca8184dc69 h1:rSqDRuBHJV3pb8pFpPV8vKfmwllgaeWCR5srFuK7ibA=
-github.com/librescoot/redis-ipc v0.15.5-0.20261111175103-0bca8184dc69/go.mod h1:uvlJaUd1WzRMjZy7dYCHJ6qphCDeYD5orGK9CLudv1Q=
+github.com/librescoot/redis-ipc v0.16.0 h1:zjkYOFzZwmjtW06AAr5nijgUvPUiKqHQCgXy5yyQb4g=
+github.com/librescoot/redis-ipc v0.16.0/go.mod h1:uvlJaUd1WzRMjZy7dYCHJ6qphCDeYD5orGK9CLudv1Q=
 github.com/nxadm/tail v1.4.8 h1:nPr65rt6Y5JFSKQO7qToXr7pePgD6Gwiw05lkbyAQTE=
 github.com/nxadm/tail v1.4.8/go.mod h1:+ncqLTQzXmGhMZNUePPaPqPvBxHAIsmXswZKocGu+AU=
 github.com/onsi/ginkgo v1.16.5 h1:8xi0RTUf59SOSfEtZMvwTvXYMzG4gV23XVHOZiXNtnE=

@@ -8,7 +8,7 @@ require (
 	github.com/eclipse/paho.mqtt.golang v1.5.1
 	github.com/go-redis/redis/v8 v8.11.5
 	github.com/klauspost/compress v1.20.6-0.20261128103711-74890e2e39fc
-	github.com/librescoot/redis-ipc v0.15.5-0.20261111175103-0bca8184dc69
+	github.com/librescoot/redis-ipc v0.16.0
 	golang.org/x/sys v0.45.0
 	gopkg.in/yaml.v2 v2.4.0
 )
