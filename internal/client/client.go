@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/rand/v2"
 	"os"
 	"os/exec"
 	"strings"
@@ -36,6 +37,11 @@ import (
 // into a single HGETALL fan-out. 10ms is well below all telemetry/event
 // deadlines and cuts redundant Redis traffic on chatty hashes like cb-battery.
 const redisBusDebounce = 10 * time.Millisecond
+
+const (
+	mqttMaxReconnectInterval = 5 * time.Minute
+	maxReconnectJitter       = 20 * time.Second
+)
 
 const (
 	commandSubscriptionAttempts   = 3
@@ -1694,6 +1700,7 @@ func mqttClientOptions(config *models.Config, keepAlive time.Duration, client fu
 	clientID := fmt.Sprintf("radio-gaga-%s", config.Scooter.Identifier)
 	willTopic := fmt.Sprintf("scooters/%s/status", config.Scooter.Identifier)
 	willMessage := `{"status": "disconnected"}`
+	var reconnectAttempts atomic.Int32
 
 	return mqtt.NewClientOptions().
 		AddBroker(config.MQTT.BrokerURL).
@@ -1702,7 +1709,7 @@ func mqttClientOptions(config *models.Config, keepAlive time.Duration, client fu
 		SetPassword(config.Scooter.Token).
 		SetKeepAlive(keepAlive).
 		SetAutoReconnect(true).
-		SetMaxReconnectInterval(models.MQTTPublishTimeout).
+		SetMaxReconnectInterval(mqttMaxReconnectInterval).
 		SetConnectTimeout(models.MQTTPublishTimeout).
 		SetWriteTimeout(models.MQTTPublishTimeout).
 		SetPingTimeout(models.MQTTPublishTimeout).
@@ -1715,15 +1722,41 @@ func mqttClientOptions(config *models.Config, keepAlive time.Duration, client fu
 			}
 		}).
 		SetOnConnectHandler(func(c mqtt.Client) {
+			reconnectAttempts.Store(0)
 			if s := client(); s != nil {
 				s.handleMQTTConnected(c)
 			}
 		}).
 		SetReconnectingHandler(func(c mqtt.Client, _ *mqtt.ClientOptions) {
+			attempt := reconnectAttempts.Add(1) - 1
 			if s := client(); s != nil {
 				s.handleMQTTReconnectStart(c)
+				sleepCtx(s.ctx, reconnectJitter(attempt))
 			}
 		})
+}
+
+// reconnectJitter desynchronises a fleet that lost the broker at the same
+// moment; paho's own backoff (immediate, 1s, 2s, ... up to the cap) is
+// deterministic. The paho reconnecting handler runs synchronously before each
+// attempt, so this delay adds to paho's. It must stay well below twice the
+// connect timeout: a longer gap between failures makes paho treat them as
+// unrelated and restart its backoff at 1s.
+func reconnectJitter(attempt int32) time.Duration {
+	window := maxReconnectJitter
+	if attempt < 5 {
+		window = min(time.Second<<attempt, maxReconnectJitter)
+	}
+	return rand.N(window)
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-ctx.Done():
+	}
 }
 
 // mqttTLSConfig loads the configured broker CA. On error it still returns a
