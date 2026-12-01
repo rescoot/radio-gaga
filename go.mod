@@ -7,14 +7,11 @@ require (
 	github.com/beevik/ntp v1.4.3
 	github.com/eclipse/paho.mqtt.golang v1.5.1
 	github.com/go-redis/redis/v8 v8.11.5
-	github.com/klauspost/compress v1.18.7
+	github.com/klauspost/compress v1.20.6-0.20261128103711-74890e2e39fc
 	github.com/librescoot/redis-ipc v0.15.5-0.20261111175103-0bca8184dc69
 	golang.org/x/sys v0.45.0
 	gopkg.in/yaml.v2 v2.4.0
 )
-
-// Temporary pin to klauspost/compress#1313 (arm32 zstd seqdec asm) until merged upstream.
-replace github.com/klauspost/compress => github.com/teal-bauer/compress v1.20.5-0.20261127101720-86841ed8bc34
 
 require (
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
