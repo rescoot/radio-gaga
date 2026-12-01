@@ -316,10 +316,6 @@ func NewScooterMQTTClient(config *models.Config, configPath string, version stri
 		log.Printf("Failed to set initial cloud status: %v", err)
 	}
 
-	clientID := fmt.Sprintf("radio-gaga-%s", config.Scooter.Identifier)
-
-	willTopic := fmt.Sprintf("scooters/%s/status", config.Scooter.Identifier)
-	willMessage := []byte(`{"status": "disconnected"}`)
 	commandTopic := fmt.Sprintf("scooters/%s/commands", config.Scooter.Identifier)
 
 	// Declared up front so MQTT callbacks can use the fully initialized service
@@ -328,67 +324,15 @@ func NewScooterMQTTClient(config *models.Config, configPath string, version stri
 	// reconnect.
 	var client *ScooterMQTTClient
 
-	opts := mqtt.NewClientOptions().
-		AddBroker(config.MQTT.BrokerURL).
-		SetClientID(clientID).
-		SetUsername(config.MQTTUsername()).
-		SetPassword(config.Scooter.Token).
-		SetKeepAlive(keepAlive).
-		SetAutoReconnect(true).
-		SetMaxReconnectInterval(models.MQTTPublishTimeout).
-		SetConnectTimeout(models.MQTTPublishTimeout).
-		SetWriteTimeout(models.MQTTPublishTimeout).
-		SetPingTimeout(models.MQTTPublishTimeout).
-		SetAutoAckDisabled(true).
-		SetCleanSession(false).                           // Maintain session for message queueing
-		SetWill(willTopic, string(willMessage), 1, true). // QoS 1 and retained
-		SetConnectionLostHandler(func(c mqtt.Client, err error) {
-			if client != nil {
-				client.handleMQTTConnectionLost(c, err)
-			}
-		}).
-		SetOnConnectHandler(func(c mqtt.Client) {
-			if client != nil {
-				client.handleMQTTConnected(c)
-			}
-		})
-
-	var activeTLSConfig *tls.Config
+	opts := mqttClientOptions(config, keepAlive, func() *ScooterMQTTClient { return client })
 	if utils.IsTLSURL(config.MQTT.BrokerURL) {
-		activeTLSConfig = new(tls.Config)
-
-		if config.MQTT.CACertEmbedded != "" {
-			log.Printf("Using embedded CA certificate")
-			caCertPool := x509.NewCertPool()
-			if ok := caCertPool.AppendCertsFromPEM([]byte(config.MQTT.CACertEmbedded)); !ok {
-				cancel()
-				return nil, fmt.Errorf("failed to parse embedded CA certificate")
-			}
-			activeTLSConfig.RootCAs = caCertPool
-		} else if config.MQTT.CACert != "" {
-			log.Printf("Using CA certificate from file: %s", config.MQTT.CACert)
-			caCert, err := os.ReadFile(config.MQTT.CACert)
-			if err != nil {
-				cancel()
-				return nil, fmt.Errorf("failed to read CA certificate: %v", err)
-			}
-
-			caCertPool := x509.NewCertPool()
-			if ok := caCertPool.AppendCertsFromPEM(caCert); !ok {
-				cancel()
-				return nil, fmt.Errorf("failed to parse CA certificate")
-			}
-
-			activeTLSConfig.RootCAs = caCertPool
+		tlsConfig, err := mqttTLSConfig(config)
+		if err != nil {
+			cancel()
+			return nil, err
 		}
-		opts.SetTLSConfig(activeTLSConfig)
+		opts.SetTLSConfig(tlsConfig)
 	}
-
-	opts.SetReconnectingHandler(func(c mqtt.Client, opts *mqtt.ClientOptions) {
-		if client != nil {
-			client.handleMQTTReconnectStart(c)
-		}
-	})
 
 	// Unknown platform identity must not enable direct clock writes.
 	librescootTimePolicy := useCoordinatorClockPolicy(mdbFlavor)
@@ -1732,15 +1676,30 @@ func (s *ScooterMQTTClient) buildMQTTOptions() *mqtt.ClientOptions {
 		keepAlive = 30 * time.Second
 	}
 
-	clientID := fmt.Sprintf("radio-gaga-%s", s.config.Scooter.Identifier)
-	willTopic := fmt.Sprintf("scooters/%s/status", s.config.Scooter.Identifier)
+	opts := mqttClientOptions(s.config, keepAlive, func() *ScooterMQTTClient { return s })
+	if utils.IsTLSURL(s.config.MQTT.BrokerURL) {
+		tlsConfig, err := mqttTLSConfig(s.config)
+		if err != nil {
+			log.Printf("Warning: %v; reconnecting with system CA roots", err)
+		}
+		opts.SetTLSConfig(tlsConfig)
+	}
+	return opts
+}
+
+// mqttClientOptions builds the options shared by the initial client and every
+// rebuild. Callbacks resolve the service through client because the initial
+// options are created before the service object exists.
+func mqttClientOptions(config *models.Config, keepAlive time.Duration, client func() *ScooterMQTTClient) *mqtt.ClientOptions {
+	clientID := fmt.Sprintf("radio-gaga-%s", config.Scooter.Identifier)
+	willTopic := fmt.Sprintf("scooters/%s/status", config.Scooter.Identifier)
 	willMessage := `{"status": "disconnected"}`
 
-	opts := mqtt.NewClientOptions().
-		AddBroker(s.config.MQTT.BrokerURL).
+	return mqtt.NewClientOptions().
+		AddBroker(config.MQTT.BrokerURL).
 		SetClientID(clientID).
-		SetUsername(s.config.MQTTUsername()).
-		SetPassword(s.config.Scooter.Token).
+		SetUsername(config.MQTTUsername()).
+		SetPassword(config.Scooter.Token).
 		SetKeepAlive(keepAlive).
 		SetAutoReconnect(true).
 		SetMaxReconnectInterval(models.MQTTPublishTimeout).
@@ -1748,45 +1707,49 @@ func (s *ScooterMQTTClient) buildMQTTOptions() *mqtt.ClientOptions {
 		SetWriteTimeout(models.MQTTPublishTimeout).
 		SetPingTimeout(models.MQTTPublishTimeout).
 		SetAutoAckDisabled(true).
-		SetCleanSession(false).
-		SetWill(willTopic, willMessage, 1, true).
+		SetCleanSession(false).                   // Maintain session for message queueing
+		SetWill(willTopic, willMessage, 1, true). // QoS 1 and retained
 		SetConnectionLostHandler(func(c mqtt.Client, err error) {
-			s.handleMQTTConnectionLost(c, err)
+			if s := client(); s != nil {
+				s.handleMQTTConnectionLost(c, err)
+			}
 		}).
 		SetOnConnectHandler(func(c mqtt.Client) {
-			s.handleMQTTConnected(c)
+			if s := client(); s != nil {
+				s.handleMQTTConnected(c)
+			}
 		}).
-		SetReconnectingHandler(func(c mqtt.Client, opts *mqtt.ClientOptions) {
-			s.handleMQTTReconnectStart(c)
+		SetReconnectingHandler(func(c mqtt.Client, _ *mqtt.ClientOptions) {
+			if s := client(); s != nil {
+				s.handleMQTTReconnectStart(c)
+			}
 		})
+}
 
-	if utils.IsTLSURL(s.config.MQTT.BrokerURL) {
-		tlsConfig := new(tls.Config)
-
-		if s.config.MQTT.CACertEmbedded != "" {
-			log.Printf("Using embedded CA certificate")
-			caCertPool := x509.NewCertPool()
-			if ok := caCertPool.AppendCertsFromPEM([]byte(s.config.MQTT.CACertEmbedded)); ok {
-				tlsConfig.RootCAs = caCertPool
-			} else {
-				log.Printf("Warning: failed to parse embedded CA certificate for reconnection")
-			}
-		} else if s.config.MQTT.CACert != "" {
-			log.Printf("Using CA certificate from file: %s", s.config.MQTT.CACert)
-			caCert, err := os.ReadFile(s.config.MQTT.CACert)
-			if err == nil {
-				caCertPool := x509.NewCertPool()
-				if ok := caCertPool.AppendCertsFromPEM(caCert); ok {
-					tlsConfig.RootCAs = caCertPool
-				} else {
-					log.Printf("Warning: failed to parse CA certificate from file for reconnection")
-				}
-			} else {
-				log.Printf("Warning: failed to read CA certificate file for reconnection: %v", err)
-			}
+// mqttTLSConfig loads the configured broker CA. On error it still returns a
+// usable config that verifies against the system roots.
+func mqttTLSConfig(config *models.Config) (*tls.Config, error) {
+	tlsConfig := new(tls.Config)
+	var pem []byte
+	switch {
+	case config.MQTT.CACertEmbedded != "":
+		log.Printf("Using embedded CA certificate")
+		pem = []byte(config.MQTT.CACertEmbedded)
+	case config.MQTT.CACert != "":
+		log.Printf("Using CA certificate from file: %s", config.MQTT.CACert)
+		data, err := os.ReadFile(config.MQTT.CACert)
+		if err != nil {
+			return tlsConfig, fmt.Errorf("failed to read CA certificate: %v", err)
 		}
-		opts.SetTLSConfig(tlsConfig)
+		pem = data
+	default:
+		return tlsConfig, nil
 	}
 
-	return opts
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return tlsConfig, fmt.Errorf("failed to parse CA certificate")
+	}
+	tlsConfig.RootCAs = pool
+	return tlsConfig, nil
 }
