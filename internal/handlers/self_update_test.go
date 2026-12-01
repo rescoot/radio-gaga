@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 
 type MockCommandHandlerClient struct {
 	configPath    string
+	mu            sync.Mutex
 	cleanedTopics []string
 }
 
@@ -33,6 +35,8 @@ func (m *MockCommandHandlerClient) ReplayCachedCommandResponse(string) (bool, er
 func (m *MockCommandHandlerClient) RetryPendingResponse() (bool, error) { return false, nil }
 func (m *MockCommandHandlerClient) ResponseError() error                { return nil }
 func (m *MockCommandHandlerClient) CleanRetainedMessage(topic string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.cleanedTopics = append(m.cleanedTopics, topic)
 	return nil
 }
