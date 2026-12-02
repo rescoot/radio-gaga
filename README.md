@@ -365,7 +365,7 @@ make dist       # optimized ARM build, stripped
 make clean
 ```
 
-Version is embedded at build time from `git describe`.
+Version is embedded at build time from `git describe`. The build time used as the certificate clock floor (see [Security](#security)) comes from `SOURCE_DATE_EPOCH`, else the commit time of `HEAD`, so builds stay reproducible. A plain `go build` leaves it unset and disables the floor.
 
 ### CI/CD
 

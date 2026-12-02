@@ -1,5 +1,8 @@
 VERSION := $(shell git describe --always --tags --dirty=-$(shell hostname)-$(shell date -u +%Y%m%d-%H%M%S))
-LDFLAGS := -X main.version=$(VERSION)
+# Certificate verification never runs at a time before this (see README).
+# Reproducible: SOURCE_DATE_EPOCH, else the HEAD commit time.
+BUILD_EPOCH := $(or $(SOURCE_DATE_EPOCH),$(shell git log -1 --format=%ct 2>/dev/null),$(shell date +%s))
+LDFLAGS := -X main.version=$(VERSION) -X radio-gaga/internal/client.buildEpoch=$(BUILD_EPOCH)
 BUILDFLAGS := -tags netgo,osusergo
 MAIN_PATH := ./cmd/radio-gaga
 OUTPUT_NAME := radio-gaga

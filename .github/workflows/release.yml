@@ -72,7 +72,11 @@ jobs:
           echo "Clean version for artifact: $VERSION_CLEAN"
 
       - name: Build ARM binary
-        run: make dist # This creates radio-gaga-arm-dist
+        run: |
+          # Floor for MQTT certificate verification on scooters without a valid clock
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          echo "Build time: $(date -u -d "@$SOURCE_DATE_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
+          make dist # This creates radio-gaga-arm-dist
 
       - name: Download CA Certificate
         run: |
