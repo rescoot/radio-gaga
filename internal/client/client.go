@@ -529,6 +529,12 @@ func createMQTTClient(config *models.Config, opts *mqtt.ClientOptions, commandTo
 	if librescoot && opts.TLSConfig != nil && opts.TLSConfig.InsecureSkipVerify && !legacyPinned {
 		return nil, fmt.Errorf("Librescoot requires certificate verification")
 	}
+	if !librescoot && !legacyPinned && opts.TLSConfig != nil {
+		opts.SetTLSConfig(withBuildTimeFloor(opts.TLSConfig))
+		if time.Now().Before(buildTime) {
+			log.Printf("System clock is before the build time; verifying the MQTT certificate at %s", buildTime.UTC().Format(time.RFC3339))
+		}
+	}
 	independentNTP := librescoot && config.MQTT.RequireVerifiedTLS && config.NTP.Enabled && !legacyPinned && opts.TLSConfig != nil
 	if independentNTP {
 		clock := &ntpTLSClock{config: &config.NTP}

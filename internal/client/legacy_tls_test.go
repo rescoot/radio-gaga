@@ -136,8 +136,8 @@ func TestLegacyPinnedTLSFileCAAndPriorVerifier(t *testing.T) {
 }
 
 func TestLegacyPinnedTLSWorksWithoutFreshCoordinatorOnBothPlatforms(t *testing.T) {
-	previous := ensureVerifiedClock
-	defer func() { ensureVerifiedClock = previous }()
+	previous, previousBuild := ensureVerifiedClock, buildTime
+	defer func() { ensureVerifiedClock, buildTime = previous, previousBuild }()
 	ensureVerifiedClock = func(*models.NTPConfig, bool) error {
 		t.Fatal("pinned certificate must not depend on wall-clock quality")
 		return fmt.Errorf("stale")
@@ -146,9 +146,13 @@ func TestLegacyPinnedTLSWorksWithoutFreshCoordinatorOnBothPlatforms(t *testing.T
 		for _, strict := range []bool{false, true} {
 			config, base, leaf := legacyTLSFixture(t)
 			config.MQTT.RequireVerifiedTLS = strict
+			buildTime = leaf.NotAfter.AddDate(1, 0, 0)
 			// Exercise the production options and reconnect verifier without external traffic.
 			opts := mqtt.NewClientOptions().AddBroker("ssl://127.0.0.1:1").SetTLSConfig(base).SetConnectTimeout(50 * time.Millisecond).SetAutoReconnect(false)
 			_, _ = createMQTTClient(config, opts, "", nil, nil, librescoot)
+			if opts.TLSConfig.Time != nil {
+				t.Fatal("build-time floor applied to the pinned legacy path")
+			}
 			for i := 0; i < 2; i++ {
 				if opts.TLSConfig.VerifyConnection == nil {
 					t.Fatal("missing pinned verifier")

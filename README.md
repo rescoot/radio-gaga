@@ -459,6 +459,7 @@ Requires Go 1.24+. Runtime dependencies: Redis, an MQTT broker (Sunshine).
 ## Security
 
 - TLS for MQTT with custom CA certificate support. Certificate verification is never skipped: on a certificate validity error radio-gaga attempts an NTP sync, retries once, and otherwise fails the connection and retries later. `mqtt.require_verified_tls` additionally requires a verified clock before connecting.
+- Trust on a scooter with a wrong clock is bootstrapped from the configured CA, NTP and the build time. Stock MDBs have no RTC and can boot with a clock in the past; if NTP (`pool.ntp.rescoot.org`, UDP 123) is unreachable, radio-gaga on stock verifies the broker certificate as if the clock were at least the binary's build time. Chain, hostname and expiry are still checked, so a broker certificate issued before the build connects, while one issued after it still needs NTP. Once NTP sets the clock, it is past the build time and the floor has no effect. Librescoot and the pinned legacy broker keep their own clock handling.
 - On Librescoot, MQTT with `require_verified_tls` uses radio-gaga's NTP time without changing the system clock. If NTP is explicitly disabled, it uses a synchronized external chrony reference no more than two hours old.
 - Per-vehicle authentication (identifier + token)
 - Environment-based command restrictions (shell disabled in production; redis limited to a fixed whitelist of typed operations)
