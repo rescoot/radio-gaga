@@ -7,7 +7,11 @@ import (
 	"time"
 )
 
-const v2AttemptLifetime = 10 * time.Second
+const (
+	v2AttemptLifetime = 10 * time.Second
+	// Half of the server's 24-hour registration lifetime.
+	helloRefreshInterval = 12 * time.Hour
+)
 
 type probePurposeV2 uint8
 
@@ -330,7 +334,13 @@ func (a *Adapter) acceptActivityV2(activity ActivityV2) {
 	}
 	a.challenges[activity.Challenge] = now
 	a.pruneChallengesLocked(now)
-	a.publishHelloV2Locked(activity.Challenge)
+	// The server treats every hello as a takeover of this connection and claims
+	// its challenge, so hello is sent per connection with its own challenge. The
+	// refresh renews a registration that expired while no activity was accepted;
+	// with a grant held, accepted activity keeps it alive.
+	if a.grantV2 == nil && (a.lastHelloAt.IsZero() || now.Sub(a.lastHelloAt) >= helloRefreshInterval) {
+		a.publishHelloV2Locked("")
+	}
 	a.publishActivityV2Locked(activity)
 }
 
