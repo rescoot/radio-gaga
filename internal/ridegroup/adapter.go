@@ -62,6 +62,7 @@ type Adapter struct {
 	mqttOrder       uint64
 	mqttClosing     bool
 	redisQueue      chan redisPublication
+	peerQueue       chan redisPublication
 	ackQueue        chan mqtt.Message
 
 	mu                 sync.Mutex

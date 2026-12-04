@@ -244,3 +244,49 @@ func TestV2ForeignJournalAnswerKeepsStopQueryAndDoesNotPingPong(t *testing.T) {
 		t.Fatal("not_found for the surviving query did not lead to apply")
 	}
 }
+
+func subscribeControl(t *testing.T, a *Adapter) func(time.Duration) []ControlV2 {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	pubsub := a.redis.Subscribe(ctx, controlChannel)
+	t.Cleanup(func() { cancel(); _ = pubsub.Close() })
+	if _, err := pubsub.Receive(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return func(wait time.Duration) []ControlV2 {
+		var controls []ControlV2
+		for {
+			receiveCtx, stop := context.WithTimeout(ctx, wait)
+			message, err := pubsub.ReceiveMessage(receiveCtx)
+			stop()
+			if err != nil {
+				return controls
+			}
+			if control, err := ParseControlV2([]byte(message.Payload)); err == nil {
+				controls = append(controls, control)
+			}
+		}
+	}
+}
+
+func TestV2PeerBurstCannotEvictQueuedClear(t *testing.T) {
+	a, _ := newV2AdapterTest(t)
+	received := subscribeControl(t, a)
+	clear := v2Grant(t)
+	clear.Action, clear.LeaseTTLMS, clear.CadenceMS, clear.Peers = "clear", 0, nil, []PeerDescriptor{}
+	payload, err := EncodeControlV2(clear)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	a.queueRedisPublication(controlChannel, []byte("{}"), time.Second)
+	a.queueRedisPublication(controlChannel, payload, time.Second)
+	for i := 0; i < 2*redisEgressQueueSize; i++ {
+		a.queueRedisPublication(peersChannel, []byte(`{"type":"ride_group_peer"}`), time.Second)
+	}
+	a.mu.Unlock()
+	controls := received(300 * time.Millisecond)
+	if len(controls) != 1 || controls[0].Action != "clear" {
+		t.Fatalf("Redis control deliveries %+v, want the queued clear", controls)
+	}
+}

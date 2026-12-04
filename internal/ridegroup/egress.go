@@ -262,6 +262,9 @@ func (a *Adapter) startRedisWorker() {
 		if a.redisQueue == nil {
 			a.redisQueue = make(chan redisPublication, redisEgressQueueSize)
 		}
+		if a.peerQueue == nil {
+			a.peerQueue = make(chan redisPublication, redisEgressQueueSize)
+		}
 		a.wg.Add(1)
 		go a.runRedisWorker()
 	})
@@ -274,15 +277,21 @@ func (a *Adapter) queueRedisPublication(channel string, payload []byte, maxAge t
 	if maxAge > 0 {
 		publication.expiresAt = now.Add(maxAge)
 	}
+	// Peer frames have their own queue, so a burst of them cannot evict a
+	// queued clear, grant or local stop result.
+	queue := a.redisQueue
+	if channel == peersChannel {
+		queue = a.peerQueue
+	}
 	select {
-	case a.redisQueue <- publication:
+	case queue <- publication:
 	default:
 		select {
-		case <-a.redisQueue:
+		case <-queue:
 		default:
 		}
 		select {
-		case a.redisQueue <- publication:
+		case queue <- publication:
 		default:
 		}
 	}
@@ -291,23 +300,31 @@ func (a *Adapter) queueRedisPublication(channel string, payload []byte, maxAge t
 func (a *Adapter) runRedisWorker() {
 	defer a.wg.Done()
 	for {
+		var publication redisPublication
 		select {
 		case <-a.ctx.Done():
 			return
-		case publication := <-a.redisQueue:
-			if (!publication.expiresAt.IsZero() && !time.Now().Before(publication.expiresAt)) || a.redis == nil {
-				continue
+		case publication = <-a.redisQueue:
+		default:
+			select {
+			case <-a.ctx.Done():
+				return
+			case publication = <-a.redisQueue:
+			case publication = <-a.peerQueue:
 			}
-			a.mu.Lock()
-			payload, valid := a.finalRedisPayloadV2Locked(publication)
-			a.mu.Unlock()
-			if !valid {
-				continue
-			}
-			ctx, cancel := context.WithTimeout(a.ctx, redisPublishTimeout)
-			_, _ = a.redis.Publish(ctx, publication.channel, payload).Result()
-			cancel()
 		}
+		if (!publication.expiresAt.IsZero() && !time.Now().Before(publication.expiresAt)) || a.redis == nil {
+			continue
+		}
+		a.mu.Lock()
+		payload, valid := a.finalRedisPayloadV2Locked(publication)
+		a.mu.Unlock()
+		if !valid {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(a.ctx, redisPublishTimeout)
+		_, _ = a.redis.Publish(ctx, publication.channel, payload).Result()
+		cancel()
 	}
 }
 
