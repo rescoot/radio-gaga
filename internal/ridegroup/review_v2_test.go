@@ -89,3 +89,55 @@ func TestV2HelloOncePerConnectionAndActivityKeepsQtChallenge(t *testing.T) {
 		t.Fatalf("registration refresh frames %+v", frames[4:])
 	}
 }
+
+func preparedQueryInFlight(t *testing.T, a *Adapter, client *mqttFake, operation string) (LocalStopV2, string) {
+	t.Helper()
+	challenge := issueV2Probe(t, a)
+	state := LocalStopV2{Version: 2, Type: v2LocalStopType, OperationID: &operation, JournalRevision: 2, Phase: "prepared", Blocked: true, ExpectedGeneration: int64Pointer(7), Challenge: challenge}
+	a.handleLocalStopSnapshotV2(state, nil)
+	waitFor(t, func() bool { return sentTypeCount(client, v2StopType) == 1 })
+	return state, challenge
+}
+
+func stopResultV2(t *testing.T, challenge, operation, outcome string, expected *int64) []byte {
+	t.Helper()
+	// Plain JSON, as Sunshine sends it; the canonical encoder would validate first.
+	data, err := json.Marshal(ControlV2{Version: 2, Type: v2ControlType, ConnectionNonce: testConnection, Action: "status", Challenge: challenge, ServerTimeMS: time.Now().UnixMilli(), Peers: []PeerDescriptor{}, ConsentGeneration: 7, StopOperationID: &operation, StopResult: &outcome, StopExpectedGeneration: expected})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
+}
+
+func confirmationProbeIssued(a *Adapter) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, probe := range a.journalProbesV2 {
+		if probe.purpose == probeApplyConfirmationV2 {
+			return a.pendingQueryV2 != nil
+		}
+	}
+	return false
+}
+
+func TestV2StopNotFoundEchoingQueriedFenceLeadsToApply(t *testing.T) {
+	operation := "00000000-0000-4000-8000-000000000040"
+	for _, tc := range []struct {
+		name    string
+		echo    *int64
+		applies bool
+	}{
+		{"echoed fence", int64Pointer(7), true},
+		{"null fence", nil, true},
+		{"different fence", int64Pointer(8), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, client := newV2AdapterTest(t)
+			_, challenge := preparedQueryInFlight(t, a, client, operation)
+			a.handleControlV2(stopResultV2(t, challenge, operation, "not_found", tc.echo))
+			if got := confirmationProbeIssued(a); got != tc.applies {
+				t.Fatalf("apply confirmation probe issued = %v, want %v", got, tc.applies)
+			}
+		})
+	}
+}

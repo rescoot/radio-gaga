@@ -518,6 +518,10 @@ func (a *Adapter) handleStopStatusV2Locked(control ControlV2) {
 		a.inhibitJournalV2Locked()
 		return
 	}
+	if (*control.StopResult == "not_found" || *control.StopResult == "expired") && control.StopExpectedGeneration != nil && !sameIntPtr(control.StopExpectedGeneration, attempt.fence) {
+		a.inhibitJournalV2Locked()
+		return
+	}
 	attempt.consumed = true
 	result := LocalStopResultV2{Version: 2, Type: v2LocalStopResultType, Adapter: "mqtt", OperationID: attempt.OperationID, JournalRevision: attempt.JournalRevision, Challenge: attempt.Challenge, ConnectionNonce: attempt.ConnectionNonce, Result: *control.StopResult, ExpectedGeneration: cloneInt64(control.StopExpectedGeneration)}
 	switch *control.StopResult {

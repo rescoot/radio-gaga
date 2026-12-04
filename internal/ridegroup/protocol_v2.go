@@ -338,11 +338,9 @@ func validateControlV2(c ControlV2, checkLabels bool) error {
 			if c.StopExpectedGeneration == nil || c.ConsentGeneration <= *c.StopExpectedGeneration {
 				return invalidV2("control stop result")
 			}
-		case "not_found", "expired":
-			if c.StopExpectedGeneration != nil {
-				return invalidV2("control stop result")
-			}
-		case "error":
+		case "not_found", "expired", "error":
+			// These echo the request's fence, null for a null-fence query; the
+			// adapter matches it against the attempt.
 		}
 	default:
 		return invalidV2("control action")
