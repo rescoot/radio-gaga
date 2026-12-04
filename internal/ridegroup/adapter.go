@@ -392,8 +392,23 @@ func (a *Adapter) drainRedisEvents(events <-chan interface{}) (bool, error) {
 			if _, ok := event.(*redis.Subscription); ok {
 				return false, fmt.Errorf("Redis subscription changed during recovery")
 			}
-			if message, ok := event.(*redis.Message); ok && message.Channel == settingsChannel && strings.Contains(message.Payload, "ride-group.blocked") {
+			message, ok := event.(*redis.Message)
+			if !ok {
+				continue
+			}
+			if message.Channel == settingsChannel && strings.Contains(message.Payload, "ride-group.blocked") {
 				settingsChanged = true
+			}
+			// A journal answer to a probe issued by an earlier recovery pass is a
+			// one-shot reply; dropping it leaves the probe slot occupied and the
+			// journal unready with nothing to issue a fresh probe.
+			if message.Channel == activityChannel && a.protocolVersion == v2ProtocolVersion {
+				var envelope struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal([]byte(message.Payload), &envelope) == nil && envelope.Type == v2LocalStopType {
+					a.handleActivityV2([]byte(message.Payload))
+				}
 			}
 		default:
 			return settingsChanged, nil
