@@ -271,7 +271,7 @@ func ParseControlV2(data []byte) (ControlV2, error) {
 		return ControlV2{}, invalidV2("control")
 	}
 	types := map[string]string{"v": "integer", "type": "string", "connection_nonce": "string", "action": "string", "revision": "integer", "transport_epoch": "integer", "challenge": "string", "server_time_ms": "integer", "lease_ttl_ms": "integer", "peers": "array", "consent_generation": "integer"}
-	if !jsonFieldsHaveTypes(data, types) || !nullableJSONFieldType(data, "cadence_ms", "integer") || !nullableJSONFieldType(data, "stop_expected_generation", "integer") {
+	if !jsonFieldsHaveTypes(data, types) || !nullableJSONFieldType(data, "cadence_ms", "integer") || !nullableJSONFieldType(data, "stop_expected_generation", "integer") || validateControlPeers(data, value.Peers) != nil {
 		return ControlV2{}, invalidV2("control")
 	}
 	for _, peer := range value.Peers {

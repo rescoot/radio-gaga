@@ -3,6 +3,7 @@ package ridegroup
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -137,6 +138,35 @@ func TestV2StopNotFoundEchoingQueriedFenceLeadsToApply(t *testing.T) {
 			a.handleControlV2(stopResultV2(t, challenge, operation, "not_found", tc.echo))
 			if got := confirmationProbeIssued(a); got != tc.applies {
 				t.Fatalf("apply confirmation probe issued = %v, want %v", got, tc.applies)
+			}
+		})
+	}
+}
+
+func TestV2ControlPeerDescriptorsHaveExactKeys(t *testing.T) {
+	grant, err := EncodeControlV2(v2Grant(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseControlV2(grant); err != nil {
+		t.Fatal(err)
+	}
+	for name, replacement := range map[string]string{
+		"extra key":    `"palette_index":1,"colour":"red"}`,
+		"missing key":  `"label":"Rider"}`,
+		"string index": `"palette_index":"1"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			original := `"label":"Rider","palette_index":1}`
+			if !strings.Contains(string(grant), original) {
+				t.Fatalf("grant fixture changed: %s", grant)
+			}
+			mutated := strings.Replace(string(grant), original, `"label":"Rider",`+replacement, 1)
+			if name == "missing key" {
+				mutated = strings.Replace(string(grant), original, replacement, 1)
+			}
+			if _, err := ParseControlV2([]byte(mutated)); err == nil {
+				t.Fatalf("accepted peer descriptor %s", mutated)
 			}
 		})
 	}
