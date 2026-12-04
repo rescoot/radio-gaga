@@ -344,12 +344,17 @@ func (a *Adapter) acceptActivityV2(activity ActivityV2) {
 	if activity.Active && a.activityV2 != nil && a.activityV2.SessionID != nil && activity.SessionID != nil && (*a.activityV2.SessionID != *activity.SessionID || *a.activityV2.MemberID != *activity.MemberID) {
 		return
 	}
-	if activity.Active && a.activityV2 != nil && a.activityV2.SessionID != nil && activity.SessionID == nil {
-		return
-	}
+	rediscovery := activity.Active && a.activityV2 != nil && a.activityV2.SessionID != nil && activity.SessionID == nil
 	now := a.currentTime()
 	if activity.Active && !a.activityAt.IsZero() && now.Sub(a.activityAt) < time.Second {
 		return
+	}
+	// Qt falls back to null-ID discovery once its grant has lapsed. Discovery is
+	// liveness only, so the old grant and its challenges go; only a grant bound
+	// to the new challenge can follow.
+	if rediscovery {
+		a.clearGrantV2Locked()
+		a.challenges = make(map[string]time.Time)
 	}
 	copy := activity
 	a.activityV2, a.activity = &copy, nil

@@ -364,3 +364,40 @@ func TestV2LocalClearCannotRevokeNewerGrant(t *testing.T) {
 		}
 	}
 }
+
+func TestV2NullIDActivityRediscoversWithoutReusingOldGrant(t *testing.T) {
+	a, client := newV2AdapterTest(t)
+	now := time.Now()
+	a.clock = func() time.Time { return now }
+	grant := v2Grant(t)
+	feedV2Grant(t, a, grant)
+	setAdapterTestClock(a, &now, now.Add(1100*time.Millisecond))
+	discovery := "00000000-0000-4000-8000-000000000043"
+	a.handleActivityV2(ipcActivityV2(t, 2, discovery, nil, nil))
+	waitFor(t, func() bool { return sentTypeCount(client, v2ActivityType) == 1 })
+	frames := sentFrames(client)
+	if last := frames[len(frames)-1]; last.Type != v2ActivityType || last.Challenge != discovery || last.SessionID != nil {
+		t.Fatalf("rediscovery frame %+v", last)
+	}
+	a.mu.Lock()
+	held := a.grantV2 != nil
+	a.mu.Unlock()
+	if held {
+		t.Fatal("null-ID activity kept the old grant")
+	}
+
+	feedV2Grant(t, a, grant)
+	a.mu.Lock()
+	revived := a.grantV2 != nil
+	a.mu.Unlock()
+	if revived {
+		t.Fatal("grant bound to the old challenge was accepted after rediscovery")
+	}
+	grant.Challenge = discovery
+	feedV2Grant(t, a, grant)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.grantV2 == nil || a.grantActive {
+		t.Fatalf("rediscovery grant: held=%v active=%v, want held and inactive until an ID heartbeat", a.grantV2 != nil, a.grantActive)
+	}
+}
