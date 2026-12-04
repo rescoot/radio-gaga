@@ -70,6 +70,7 @@ func (a *Adapter) invalidateLocalAttemptsV2Locked() {
 }
 
 func (a *Adapter) clearGrantV2Locked() {
+	a.publishLocalClearV2Locked()
 	a.positionGeneration++
 	a.dropPendingPosition()
 	a.dropPendingV2Source()
@@ -79,6 +80,23 @@ func (a *Adapter) clearGrantV2Locked() {
 	a.grantTTL = 0
 	a.lastPositionAt = time.Time{}
 	a.estimator.Reset()
+}
+
+// publishLocalClearV2Locked tells Qt that a grant it may hold was revoked on
+// this side, so it stops prediction without waiting for its own lease. The
+// clear carries the revoked grant's tuple; Qt applies it only to that grant
+// or an older one from this connection.
+func (a *Adapter) publishLocalClearV2Locked() {
+	if a.protocolVersion != v2ProtocolVersion || a.grantV2 == nil {
+		return
+	}
+	clear := *a.grantV2
+	clear.Action, clear.LeaseTTLMS, clear.CadenceMS, clear.Peers = "clear", 0, nil, []PeerDescriptor{}
+	payload, err := EncodeControlV2(clear)
+	if err != nil {
+		return
+	}
+	a.queueRedisPublication(controlChannel, payload, leaseDuration)
 }
 
 func (a *Adapter) grantCurrentV2Locked(now time.Time) bool {
@@ -387,6 +405,8 @@ func (a *Adapter) handleControlV2(payload []byte) {
 			}
 			copy := control
 			a.lastClearedV2 = &copy
+			// The server's own clear is forwarded below.
+			a.grantV2 = nil
 			a.clearGrantV2Locked()
 			a.activityV2 = nil
 			a.activityAt = time.Time{}

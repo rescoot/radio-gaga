@@ -255,7 +255,6 @@ func (a *Adapter) resetConnectionLocked(client mqtt.Client, connection string) {
 	a.journalReady = false
 	a.journalIPCEpochV2++
 	a.activityV2 = nil
-	a.grantV2 = nil
 	a.lastClearedV2 = nil
 	a.lastAuthorityV2 = nil
 	a.journalStateV2 = nil

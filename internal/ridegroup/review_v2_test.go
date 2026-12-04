@@ -290,3 +290,77 @@ func TestV2PeerBurstCannotEvictQueuedClear(t *testing.T) {
 		t.Fatalf("Redis control deliveries %+v, want the queued clear", controls)
 	}
 }
+
+func assertClearsGrantV2(t *testing.T, controls []ControlV2, grant ControlV2) {
+	t.Helper()
+	for _, c := range controls {
+		if c.Action != "clear" {
+			continue
+		}
+		if c.ConnectionNonce != grant.ConnectionNonce || !sameStringPtr(c.SessionID, grant.SessionID) || !sameStringPtr(c.MemberID, grant.MemberID) || !sameStringPtr(c.StreamID, grant.StreamID) || c.Revision != grant.Revision || c.TransportEpoch != grant.TransportEpoch || c.ConsentGeneration != grant.ConsentGeneration || c.LeaseTTLMS != 0 || c.CadenceMS != nil || len(c.Peers) != 0 {
+			t.Fatalf("clear %+v does not carry the revoked grant's tuple", c)
+		}
+		return
+	}
+	t.Fatalf("Qt received no clear for the revoked grant; controls %+v", controls)
+}
+
+func TestV2LocalRevocationClearsQtGrant(t *testing.T) {
+	for name, revoke := range map[string]func(t *testing.T, a *Adapter, client *mqttFake, now *time.Time){
+		"transport loss": func(t *testing.T, a *Adapter, client *mqttFake, _ *time.Time) {
+			client.mu.Lock()
+			client.connected = false
+			client.mu.Unlock()
+			a.OnDisconnected(client)
+		},
+		"blocked veto": func(t *testing.T, a *Adapter, _ *mqttFake, _ *time.Time) {
+			ctx := context.Background()
+			if err := a.redis.HSet(ctx, "settings", "ride-group.blocked", "1").Err(); err != nil {
+				t.Fatal(err)
+			}
+			if err := a.refreshBlocked(ctx); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"grant lease expiry": func(t *testing.T, a *Adapter, _ *mqttFake, now *time.Time) {
+			setAdapterTestClock(a, now, now.Add(2500*time.Millisecond))
+			a.expireLease()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, client := newV2AdapterTest(t)
+			now := time.Now()
+			a.clock = func() time.Time { return now }
+			received := subscribeControl(t, a)
+			grant := v2Grant(t)
+			grant.LeaseTTLMS = 2000
+			feedV2Grant(t, a, grant)
+			revoke(t, a, client, &now)
+			a.mu.Lock()
+			held := a.grantV2 != nil
+			a.mu.Unlock()
+			if held {
+				t.Fatal("grant survived revocation")
+			}
+			assertClearsGrantV2(t, received(300*time.Millisecond), grant)
+		})
+	}
+}
+
+func TestV2LocalClearCannotRevokeNewerGrant(t *testing.T) {
+	a, _ := newV2AdapterTest(t)
+	received := subscribeControl(t, a)
+	feedV2Grant(t, a, v2Grant(t))
+	received(100 * time.Millisecond)
+	newer := v2Grant(t)
+	newer.TransportEpoch, newer.StreamID = 2, strPtr("00000000-0000-4000-8000-000000000042")
+	a.mu.Lock()
+	a.clearGrantV2Locked()
+	a.grantV2 = &newer
+	a.mu.Unlock()
+	for _, c := range received(300 * time.Millisecond) {
+		if c.Action == "clear" {
+			t.Fatalf("clear for the older grant reached Qt after a newer grant: %+v", c)
+		}
+	}
+}

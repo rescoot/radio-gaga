@@ -8,11 +8,16 @@ func (a *Adapter) finalRedisPayloadV2Locked(p redisPublication) ([]byte, bool) {
 		return p.payload, true
 	}
 	now := a.currentTime()
-	if !a.settingsReady || a.mqtt == nil || !a.mqtt.IsConnected() {
-		return nil, false
-	}
 	value, err := ParseV2Message(p.payload)
 	if err != nil {
+		return nil, false
+	}
+	// A clear only withdraws authority, so it still reaches Qt after the
+	// transport or settings are lost. A grant accepted since then supersedes it.
+	if v, ok := value.(ControlV2); ok && v.Action == "clear" {
+		return p.payload, a.grantV2 == nil
+	}
+	if !a.settingsReady || a.mqtt == nil || !a.mqtt.IsConnected() {
 		return nil, false
 	}
 	switch v := value.(type) {
@@ -46,9 +51,6 @@ func (a *Adapter) finalRedisPayloadV2Locked(p redisPublication) ([]byte, bool) {
 			v.LeaseTTLMS = ttl.Milliseconds()
 			data, err := EncodeControlV2(v)
 			return data, err == nil
-		}
-		if v.Action == "clear" && a.grantV2 != nil {
-			return nil, false
 		}
 		return p.payload, true
 	case PeerPositionV2:
