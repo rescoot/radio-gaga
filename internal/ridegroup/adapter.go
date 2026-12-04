@@ -105,6 +105,7 @@ type Adapter struct {
 	journalStateV2         *LocalStopV2
 	journalBlockedV2       bool
 	journalIPCEpochV2      uint64
+	journalBoundEpochV2    uint64
 	journalProbesV2        map[string]*localProbeV2
 	localAttemptsV2        map[string]*localStopAttemptV2
 	usedLocalChallenges    map[string][]byte

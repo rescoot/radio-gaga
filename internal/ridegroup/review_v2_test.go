@@ -171,3 +171,76 @@ func TestV2ControlPeerDescriptorsHaveExactKeys(t *testing.T) {
 		})
 	}
 }
+
+// Two adapters on one scooter share the Qt journal: Qt answers every probe on
+// ride-group:activity, and both adapters receive every answer.
+func TestV2ForeignJournalAnswerKeepsStopQueryAndDoesNotPingPong(t *testing.T) {
+	operation := "00000000-0000-4000-8000-000000000041"
+	journal := LocalStopV2{Version: 2, Type: v2LocalStopType, OperationID: &operation, JournalRevision: 2, Phase: "prepared", Blocked: true, ExpectedGeneration: int64Pointer(7)}
+	a, aClient := newV2AdapterTest(t)
+	b, _ := newV2AdapterTest(t)
+	b.redis = a.redis
+	adapters := []*Adapter{a, b}
+	for _, adapter := range adapters {
+		adapter.redisQueue = make(chan redisPublication, redisEgressQueueSize)
+		adapter.redisWorkerOnce.Do(func() {})
+	}
+	probes := map[*Adapter]int{}
+	qt := func() {
+		for round := 0; round < 50; round++ {
+			answered := false
+			for _, adapter := range adapters {
+				for drained := false; !drained; {
+					select {
+					case publication := <-adapter.redisQueue:
+						value, err := ParseV2Message(publication.payload)
+						probe, ok := value.(LocalStopProbeV2)
+						if err != nil || !ok {
+							continue
+						}
+						probes[adapter]++
+						answered = true
+						answer := journal
+						answer.Challenge = probe.Challenge
+						payload, err := EncodeLocalStopV2(answer)
+						if err != nil {
+							t.Fatal(err)
+						}
+						for _, receiver := range adapters {
+							receiver.handleActivityV2(payload)
+						}
+					default:
+						drained = true
+					}
+				}
+			}
+			if !answered {
+				return
+			}
+		}
+		t.Fatalf("probe ping-pong: %d and %d probes", probes[a], probes[b])
+	}
+
+	queryChallenge := issueV2Probe(t, a)
+	qt()
+	if probes[a] != 1 || probes[b] != 1 {
+		t.Fatalf("after one answer: first adapter %d probes, second adapter %d", probes[a], probes[b])
+	}
+	waitFor(t, func() bool { return sentTypeCount(aClient, v2StopType) == 1 })
+	issueV2Probe(t, b)
+	qt()
+	if probes[a] != 1 || probes[b] != 2 {
+		t.Fatalf("probes: first adapter %d, second adapter %d", probes[a], probes[b])
+	}
+	a.mu.Lock()
+	attempt := a.localAttemptsV2[queryChallenge]
+	survived := attempt != nil && !attempt.consumed && attempt.mode == "query" && a.pendingQueryV2 != nil
+	a.mu.Unlock()
+	if !survived {
+		t.Fatal("other adapter's probe answer voided the in-flight stop query")
+	}
+	a.handleControlV2(stopResultV2(t, queryChallenge, operation, "not_found", int64Pointer(7)))
+	if !confirmationProbeIssued(a) {
+		t.Fatal("not_found for the surviving query did not lead to apply")
+	}
+}

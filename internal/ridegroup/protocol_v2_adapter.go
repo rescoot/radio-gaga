@@ -205,6 +205,12 @@ func (a *Adapter) handleLocalStopSnapshotV2(state LocalStopV2, _ []byte) {
 		}
 		return
 	}
+	// Qt answers every adapter's probe on the shared channel. An unchanged state
+	// under a challenge this adapter did not issue is another adapter's answer
+	// or a repeat; acting on it would re-probe and void in-flight attempts.
+	if probe == nil && a.journalBoundEpochV2 == a.journalIPCEpochV2 && sameJournalStateV2(a.journalStateV2, state) {
+		return
+	}
 	if probe == nil || probe.consumed || now.Before(probe.issuedAt) || now.After(probe.deadline) || probe.connection != a.connection || probe.ipcEpoch != a.journalIPCEpochV2 || a.mqtt == nil || !a.mqtt.IsConnected() {
 		if state.Blocked || state.Phase != "idle" {
 			a.inhibitJournalV2Locked()
@@ -221,6 +227,7 @@ func (a *Adapter) handleLocalStopSnapshotV2(state LocalStopV2, _ []byte) {
 	a.consumeProbeV2Locked(probe, canonical)
 	copy := state
 	a.journalStateV2 = &copy
+	a.journalBoundEpochV2 = a.journalIPCEpochV2
 	a.journalBlockedV2 = state.Blocked
 	a.journalReady = state.Phase == "idle" && !state.Blocked
 	if state.Blocked || state.Phase != "idle" {
@@ -266,6 +273,10 @@ func (a *Adapter) acceptJournalRevisionV2Locked(state LocalStopV2) bool {
 		return state.Phase == previous.Phase && sameStringPtr(state.OperationID, previous.OperationID) && sameIntPtr(state.ExpectedGeneration, previous.ExpectedGeneration) && sameIntPtr(state.CommittedGeneration, previous.CommittedGeneration) && state.Blocked == previous.Blocked
 	}
 	return true
+}
+
+func sameJournalStateV2(bound *LocalStopV2, state LocalStopV2) bool {
+	return bound != nil && bound.JournalRevision == state.JournalRevision && bound.Phase == state.Phase && bound.Blocked == state.Blocked && sameStringPtr(bound.OperationID, state.OperationID) && sameIntPtr(bound.ExpectedGeneration, state.ExpectedGeneration) && sameIntPtr(bound.CommittedGeneration, state.CommittedGeneration)
 }
 
 func (a *Adapter) consumeProbeV2Locked(probe *localProbeV2, payload []byte) {
