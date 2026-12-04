@@ -204,3 +204,17 @@ func verifyFixtureManifest(t *testing.T, manifest, dir string, expected int) {
 		}
 	}
 }
+
+func TestControlV2CadenceBounds(t *testing.T) {
+	for cadence, valid := range map[int64]bool{1: false, 999: false, 1000: true, 5000: true, 5001: false} {
+		grant := v2Grant(t)
+		grant.CadenceMS = int64Pointer(cadence)
+		data, err := json.Marshal(grant)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ParseControlV2(data); (err == nil) != valid {
+			t.Errorf("cadence_ms %d: parse error %v, want valid=%t", cadence, err, valid)
+		}
+	}
+}

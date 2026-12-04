@@ -306,7 +306,7 @@ func validateControlV2(c ControlV2, checkLabels bool) error {
 	noStop := c.StopOperationID == nil && c.StopResult == nil && c.StopExpectedGeneration == nil
 	switch c.Action {
 	case "grant", "renew":
-		if !noStop || !validUUIDPtr(c.SessionID) || !validUUIDPtr(c.MemberID) || !validUUIDPtr(c.StreamID) || !safePositive(c.Revision) || !safePositive(c.TransportEpoch) || !safePositive(c.ServerTimeMS) || c.LeaseTTLMS < 1 || c.LeaseTTLMS > 10000 || c.CadenceMS == nil || *c.CadenceMS < 1 || *c.CadenceMS > 5000 {
+		if !noStop || !validUUIDPtr(c.SessionID) || !validUUIDPtr(c.MemberID) || !validUUIDPtr(c.StreamID) || !safePositive(c.Revision) || !safePositive(c.TransportEpoch) || !safePositive(c.ServerTimeMS) || c.LeaseTTLMS < 1 || c.LeaseTTLMS > 10000 || c.CadenceMS == nil || *c.CadenceMS < 1000 || *c.CadenceMS > 5000 {
 			return invalidV2("control")
 		}
 		if checkLabels {
