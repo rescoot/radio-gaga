@@ -280,12 +280,15 @@ func TestAdapterLocalBrokerHandshakeActivityAndPosition(t *testing.T) {
 	}
 }
 
-func connectTestMQTT(t *testing.T, address, clientID string) mqtt.Client {
+func connectTestMQTT(t *testing.T, address, clientID string, configure ...func(*mqtt.ClientOptions)) mqtt.Client {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	var lastErr error
 	for time.Now().Before(deadline) {
 		options := mqtt.NewClientOptions().AddBroker(address).SetClientID(clientID).SetAutoReconnect(false).SetConnectRetry(false).SetConnectTimeout(500 * time.Millisecond).SetWriteTimeout(models.MQTTPublishTimeout).SetAutoAckDisabled(true).SetCleanSession(false)
+		for _, apply := range configure {
+			apply(options)
+		}
 		if !options.AutoAckDisabled || options.WriteTimeout != models.MQTTPublishTimeout || options.CleanSession {
 			t.Fatal("local broker client options do not match production MQTT acknowledgment and timeout settings")
 		}

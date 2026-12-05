@@ -24,6 +24,7 @@ import (
 	"radio-gaga/internal/events"
 	"radio-gaga/internal/models"
 	"radio-gaga/internal/modeminfo"
+	"radio-gaga/internal/mqttgate"
 	"radio-gaga/internal/redisbus"
 	"radio-gaga/internal/ridegroup"
 	"radio-gaga/internal/sms"
@@ -139,6 +140,7 @@ type ScooterMQTTClient struct {
 	locationPusher *locsync.LocationPusher
 
 	rideGroupAdapter *ridegroup.Adapter
+	publishGate      *mqttgate.Gate
 
 	consecutivePublishFailures int32      // atomic counter for publish failure tracking
 	reconnectMu                sync.Mutex // serialises client rebuilds so concurrent reconnects can't orphan a client
@@ -389,13 +391,14 @@ func NewScooterMQTTClient(config *models.Config, configPath string, version stri
 		monotonicRef:     monotonicRef,
 		sessionID:        sessionID,
 		commandQueue:     make(chan queuedCommand, commandQueueCapacity),
+		publishGate:      mqttgate.New(),
 	}
 	if clockIsValid {
 		client.clockValid.Store(true)
 	}
 
 	if config.RideGroup.Enabled && config.Scooter.Identifier != "" {
-		client.rideGroupAdapter, err = ridegroup.NewAdapter(ctx, ridegroup.Config{Enabled: true, Identifier: config.Scooter.Identifier, ProtocolVersion: 2}, redisClient)
+		client.rideGroupAdapter, err = ridegroup.NewAdapter(ctx, ridegroup.Config{Enabled: true, Identifier: config.Scooter.Identifier, ProtocolVersion: 2, PublishGate: client.publishGate}, redisClient)
 		if err != nil {
 			cancel()
 			return nil, fmt.Errorf("failed to initialize ride-group adapter: %w", err)
@@ -1722,6 +1725,12 @@ func mqttClientOptions(config *models.Config, keepAlive time.Duration, client fu
 		SetAutoAckDisabled(true).
 		SetCleanSession(false).                   // Maintain session for message queueing
 		SetWill(willTopic, willMessage, 1, true). // QoS 1 and retained
+		SetCustomOpenConnectionFn(mqttgate.OpenConnection(func() *mqttgate.Gate {
+			if s := client(); s != nil {
+				return s.publishGate
+			}
+			return nil
+		})).
 		SetConnectionLostHandler(func(c mqtt.Client, err error) {
 			if s := client(); s != nil {
 				s.handleMQTTConnectionLost(c, err)

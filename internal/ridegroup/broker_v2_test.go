@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"radio-gaga/internal/mqttgate"
 )
 
 func TestV2ActualBrokerDiscoveryJournalActivityPositionAndNoFix(t *testing.T) {
@@ -43,7 +45,10 @@ func TestV2ActualBrokerDiscoveryJournalActivityPositionAndNoFix(t *testing.T) {
 	if !token.WaitTimeout(time.Second) || token.Error() != nil {
 		t.Fatal("observer subscription")
 	}
-	device := connectTestMQTT(t, address, "v2-device")
+	gate := mqttgate.New()
+	device := connectTestMQTT(t, address, "v2-device", func(o *mqtt.ClientOptions) {
+		o.SetCustomOpenConnectionFn(mqttgate.OpenConnection(func() *mqttgate.Gate { return gate }))
+	})
 	defer device.Disconnect(100)
 	r := newTestRedis(t)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -53,7 +58,7 @@ func TestV2ActualBrokerDiscoveryJournalActivityPositionAndNoFix(t *testing.T) {
 	if _, err := controls.Receive(ctx); err != nil {
 		t.Fatal(err)
 	}
-	a, err := NewAdapter(ctx, Config{Enabled: true, Identifier: "vehicle-1", ProtocolVersion: 2}, r.client)
+	a, err := NewAdapter(ctx, Config{Enabled: true, Identifier: "vehicle-1", ProtocolVersion: 2, PublishGate: gate}, r.client)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,8 @@ import (
 
 	mqtt "github.com/eclipse/paho.mqtt.golang"
 	"github.com/go-redis/redis/v8"
+
+	"radio-gaga/internal/mqttgate"
 )
 
 const (
@@ -29,6 +31,8 @@ type Config struct {
 	Enabled         bool
 	Identifier      string
 	ProtocolVersion int
+	// PublishGate, when set, rechecks each QoS 0 frame as paho writes it.
+	PublishGate *mqttgate.Gate
 }
 
 type peerReplayState struct {

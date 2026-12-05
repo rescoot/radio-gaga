@@ -11,6 +11,7 @@ const (
 	redisEgressQueueSize = 8
 	redisPublishTimeout  = time.Second
 	mqttPublishTimeout   = 1500 * time.Millisecond
+	writeCheckLockWait   = 50 * time.Millisecond
 )
 
 type mqttPublication struct {
@@ -231,13 +232,34 @@ func (a *Adapter) runMQTTWorker(wake <-chan struct{}) {
 			if !current {
 				continue
 			}
-			// Paho's Publish may block for its configured WriteTimeout before returning a token.
+			// Paho's Publish may block for its configured WriteTimeout before the
+			// frame reaches its writer, so QoS 0 frames are checked again when written.
+			release := func() {}
+			if publication.qos == 0 {
+				release = a.config.PublishGate.Register(publication.topic, publication.payload, func() bool { return a.publicationStillAuthorized(publication) })
+			}
 			token := publication.client.Publish(publication.topic, publication.qos, publication.retained, publication.payload)
-			if token != nil {
-				token.WaitTimeout(mqttPublishTimeout)
+			if token == nil {
+				release()
+			} else if token.WaitTimeout(mqttPublishTimeout) && token.Error() != nil {
+				release()
 			}
 		}
 	}
+}
+
+// publicationStillAuthorized runs on paho's writer goroutine, which carries all
+// MQTT traffic, so it never waits long for a.mu; failing to get it drops the frame.
+func (a *Adapter) publicationStillAuthorized(publication mqttPublication) bool {
+	deadline := time.Now().Add(writeCheckLockWait)
+	for !a.mu.TryLock() {
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(time.Millisecond)
+	}
+	defer a.mu.Unlock()
+	return a.mqtt == publication.client && a.connection == publication.connection && a.mqttPublicationAuthorizedLocked(publication)
 }
 
 func (a *Adapter) stopMQTTWorker(client mqtt.Client, topic string) {
