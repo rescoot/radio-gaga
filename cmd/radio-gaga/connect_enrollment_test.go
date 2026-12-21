@@ -107,12 +107,58 @@ func TestConnectTypedConfigCannotSetPathsOrDisableTLS(t *testing.T) {
 		t.Fatal("provider-selected path accepted")
 	}
 }
+func TestConnectRejectedExchangeReleasesOnlyUnappliedClaim(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer "+strings.Repeat("B", 43) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	root := t.TempDir()
+	path := filepath.Join(root, "config.yaml")
+	config := "scooter:\n  token: existing-secret\napi:\n  base_url: " + server.URL + "\n"
+	if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	identity := filepath.Join(root, "identity.json")
+	if err := os.WriteFile(identity, []byte(`{"imei":"123456789012345"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	request := syntheticConnectRequest(server.URL)
+	var out bytes.Buffer
+	run := func() error {
+		out.Reset()
+		encoded, _ := json.Marshal(request)
+		return runConnectEnrollment(context.Background(), path, true, identity, bytes.NewReader(encoded), &out)
+	}
+	if err := run(); err != nil || !strings.Contains(out.String(), `"state":"claim_rejected"`) {
+		t.Fatalf("expected rejected claim, got %q: %v", out.String(), err)
+	}
+	request.SessionID, request.ClaimToken = strings.Repeat("C", 43), strings.Repeat("D", 43)
+	if err := run(); err == nil || !strings.Contains(err.Error(), "503") || out.Len() != 0 {
+		t.Fatalf("new claim failed to reach provider: %v", err)
+	}
+	request.ClaimToken = strings.Repeat("E", 43)
+	if err := run(); err == nil || !strings.Contains(err.Error(), "another enrollment") {
+		t.Fatal("transient error released the reservation")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != config {
+		t.Fatal("existing configuration changed")
+	}
+}
+
 func TestConnectResumeAcknowledgesWithoutRotatingOrApplying(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if r.URL.Path != "/api/v1/connect/complete" {
 			t.Error("repeated credential exchange")
+		}
+		if calls == 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
 		}
 		w.WriteHeader(204)
 	}))
@@ -133,7 +179,11 @@ func TestConnectResumeAcknowledgesWithoutRotatingOrApplying(t *testing.T) {
 	}
 	for i := 0; i < 2; i++ {
 		var output bytes.Buffer
-		if err := runConnectEnrollment(context.Background(), path, true, "", bytes.NewReader(encoded), &output); err != nil {
+		err := runConnectEnrollment(context.Background(), path, true, "", bytes.NewReader(encoded), &output)
+		if i == 0 && (err != errConnectUnauthorized || output.Len() != 0) {
+			t.Fatal("completion failure incorrectly released the claim")
+		}
+		if i == 1 && err != nil {
 			t.Fatal(err)
 		}
 		if strings.Contains(output.String(), material.Token) {

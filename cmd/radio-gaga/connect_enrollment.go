@@ -118,6 +118,10 @@ func saveConnectJournal(path string, value any) error {
 	if err := os.Rename(file.Name(), path); err != nil {
 		return err
 	}
+	return syncConnectDirectory(path)
+}
+
+func syncConnectDirectory(path string) error {
 	dir, err := os.Open(filepath.Dir(path))
 	if err != nil {
 		return err
@@ -125,6 +129,9 @@ func saveConnectJournal(path string, value any) error {
 	defer dir.Close()
 	return dir.Sync()
 }
+
+var errConnectUnauthorized = errors.New("provider returned HTTP 401")
+
 func connectHTTP(ctx context.Context, method, endpoint, token string, payload, out any) error {
 	return connectHTTPWithDeviceCredential(ctx, method, endpoint, token, "", payload, out)
 }
@@ -149,6 +156,9 @@ func connectHTTPWithDeviceCredential(ctx context.Context, method, endpoint, toke
 		return errors.New("provider request failed")
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized {
+		return errConnectUnauthorized
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("provider returned HTTP %d", response.StatusCode)
 	}
@@ -372,7 +382,18 @@ func runConnectEnrollment(ctx context.Context, path string, development bool, id
 		}
 		var material connectMaterial
 		if err := connectHTTPWithDeviceCredential(ctx, http.MethodPost, base+"/api/v1/connect/exchange", request.ClaimToken, deviceCredential, payload, &material); err != nil {
-			return err
+			if !errors.Is(err, errConnectUnauthorized) {
+				return err
+			}
+			// Release only this pre-exchange reservation. A failed completion
+			// can already have an installed configuration and must stay resumable.
+			if err := os.Remove(journalPath); err != nil {
+				return err
+			}
+			if err := syncConnectDirectory(journalPath); err != nil {
+				return err
+			}
+			return json.NewEncoder(output).Encode(map[string]string{"state": "claim_rejected", "profile": request.Profile})
 		}
 		if material.SessionID != request.SessionID || material.Profile != request.Profile || !regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`).MatchString(material.TransactionID) {
 			return errors.New("provider binding mismatch")
